@@ -17,7 +17,9 @@ section{border-top:2px solid var(--line);padding:14px 0}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
 button,input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 12px}
 button{cursor:pointer}button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
-input[type=range]{flex:1;min-width:150px;padding:0;accent-color:var(--a)}
+input[type=range]{flex:1;min-width:0;padding:0;accent-color:var(--a)}
+.speed{display:flex;gap:8px;align-items:center;margin:6px 0}
+.speed button{flex:none;min-width:52px;min-height:44px}
 #num{width:6em}
 svg{width:100%;height:auto;display:block;font-family:inherit}
 p{margin:6px 0;color:var(--mute);font-size:.92rem}
@@ -56,14 +58,16 @@ main img{display:block;max-width:100%;height:auto;background:#fff;border-radius:
 <details open id="tool"><summary>開始跟著節拍器練習吧！</summary>
 <div class="row">
  <label>BPM <input id="num" type="number" min="1" step="1" inputmode="numeric"></label>
+</div>
+<div class="speed">
  <button id="minus" aria-label="減 1">−1</button>
  <input id="bpm" type="range" min="1" max="240" aria-label="速度">
  <button id="plus" aria-label="加 1">+1</button>
 </div>
 <div class="row">
- <button id="all" aria-pressed="false">輪流播放全部</button>
  <label><input type="checkbox" id="click" checked> 打拍點</label>
 </div>
+<p id="msg" role="status"></p>
 <p>每拍的第一顆音是重音（深色、較大聲），其餘為輕音（淺色、較小聲）。百分比以單一小節計算。</p>
 <div id="list"></div>
 </details>
@@ -138,7 +142,7 @@ function render(){
  }));
 }
 
-let ac,timer,raf,mode=null,unit=0,next=0,cur=0,q=[],nodes=new Set,shown,bpm=80;
+let ac,timer,raf,mode=null,unit=0,next=0,q=[],nodes=new Set,shown,bpm=80;
 function tone(when,len,vol){
  const o=ac.createOscillator(),g=ac.createGain();o.type="triangle";o.frequency.value=442;
  g.gain.setValueAtTime(0,when);g.gain.linearRampToValueAtTime(vol,when+Math.min(.004,len/3));
@@ -157,11 +161,11 @@ function tick(){
  for(let guard=0;guard<200&&next<ac.currentTime+.12;guard++){
   const u=120/bpm/48;
   if($("click").checked&&unit%24==0)noise(next);
-  const e=P[cur].ev.find(e=>e.t==unit&&!e.rest),strong=unit%24==0;
+  const e=P[mode].ev.find(e=>e.t==unit&&!e.rest),strong=unit%24==0;
   if(e)tone(next,e.d*u*.92,strong?.6:.16);
-  q.push({at:next,p:cur,t:unit});
+  q.push({at:next,p:mode,t:unit});
   next+=u;unit++;
-  if(unit==96){unit=0;if(mode=="all")cur=(cur+1)%P.length}
+  unit%=96;
  }
 }
 function draw(){
@@ -178,17 +182,23 @@ function stop(){
  mode=null;clearInterval(timer);cancelAnimationFrame(raf);nodes.forEach(o=>{try{o.stop()}catch(e){}});q=[];shown=null;
  document.querySelectorAll("[id^=h]").forEach(h=>h.setAttribute("visibility","hidden"));
  document.querySelectorAll(".n").forEach(n=>n.style.color="");
- document.querySelectorAll(".play,#all").forEach(b=>{b.setAttribute("aria-pressed","false");b.textContent=b.id=="all"?"輪流播放全部":"播放"});
+ document.querySelectorAll(".play").forEach(b=>{b.setAttribute("aria-pressed","false");b.textContent="播放"});
 }
 async function start(m,btn){
  const same=mode===m;stop();if(same)return;
- ac=ac||new(window.AudioContext||window.webkitAudioContext)();await ac.resume();
- stop();mode=m;cur=m=="all"?0:m;unit=0;next=ac.currentTime+.08;
+ // iPhone：改為媒體播放模式，靜音開關開著也能出聲（需較新版 iOS）
+ try{if(navigator.audioSession)navigator.audioSession.type="playback"}catch(e){}
+ ac=ac||new(window.AudioContext||window.webkitAudioContext)();
+ // 必須在點擊當下喚醒音訊：先播一個無聲樣本
+ const ready=ac.resume(),s=ac.createBufferSource();s.buffer=ac.createBuffer(1,1,ac.sampleRate);s.connect(ac.destination);s.start(0);
+ await Promise.race([ready,new Promise(r=>setTimeout(r,600))]);
+ $("msg").textContent=ac.state&&ac.state!="running"?"瀏覽器尚未開啟聲音，請再按一次「播放」。":"";
+ if($("msg").textContent)return;
+ stop();mode=m;unit=0;next=ac.currentTime+.08;
  btn.setAttribute("aria-pressed","true");btn.textContent="停止";
  tick();timer=setInterval(tick,25);draw();
 }
 $("tool").ontoggle=e=>{if(!e.target.open)stop()};
-$("all").onclick=e=>start("all",e.currentTarget);
 
 function setBpm(v){
  v=Math.round(+v);
